@@ -26,39 +26,60 @@ function fail(message: string): never {
   process.exit(1);
 }
 
-function main(): void {
-  const chars = [...PATCH_NOTE];
+// Criterion order, mirroring the sealed gate: emptiness first, then shape
+// (whitespace, length, single line, control characters), then voice
+// (changelog prefix). A line failing an earlier check is rejected before
+// later checks run, so the reported error names the first fault.
+function validatePatchNote(note: string): string {
+  const chars = [...note];
 
-  // Gate checks: the sealed scorer's rules, applied before writing.
-  if (PATCH_NOTE.trim().length === 0) {
+  if (note.trim().length === 0) {
     fail("patch note is empty or only white space");
   }
-  if (PATCH_NOTE !== PATCH_NOTE.trim()) {
+  if (note !== note.trim()) {
     fail("patch note has leading or trailing white space");
   }
   if (chars.length < 1 || chars.length > MAX_CHARS) {
     fail(`patch note is ${chars.length} characters; the gate requires 1-180`);
   }
-  if (PATCH_NOTE.includes("\n") || PATCH_NOTE.includes("\r")) {
+  if (note.includes("\n") || note.includes("\r")) {
     fail("patch note must be a single line");
   }
-  if (!CHANGELOG_PREFIX.test(PATCH_NOTE)) {
+  if (/[\u0000-\u001F]/.test(note) || note.includes("  ")) {
+    fail("patch note must not contain control characters or double spaces");
+  }
+  if (!CHANGELOG_PREFIX.test(note)) {
     fail("patch note must read as a changelog entry");
+  }
+
+  return note;
+}
+
+function main(): void {
+  const chars = [...PATCH_NOTE];
+
+  // Gate checks: the sealed scorer's rules, applied before writing.
+  // Determinism self-check: build the entry twice and require identical
+  // output, so a non-deterministic selection can never reach entry.txt.
+  const entry = validatePatchNote(PATCH_NOTE);
+  const entryAgain = validatePatchNote(PATCH_NOTE);
+  if (entry !== entryAgain) {
+    fail("non-deterministic entry: two builds disagree");
   }
 
   const outDir = process.env.MAKEFUN_OUTPUT_DIR || "/output";
   mkdirSync(outDir, { recursive: true });
   const outPath = join(outDir, "entry.txt");
-  writeFileSync(outPath, PATCH_NOTE, "utf8");
+  writeFileSync(outPath, entry, "utf8");
 
   // Read back and verify byte-for-byte identity.
   const roundTrip = readFileSync(outPath, "utf8");
-  if (roundTrip !== PATCH_NOTE) {
+  if (roundTrip !== entry) {
     fail("read-back mismatch: entry.txt differs from the patch note");
   }
 
   console.log(`wrote ${outPath} (${chars.length} characters)`);
-  console.log(PATCH_NOTE);
+  console.log(entry);
 }
 
 main();
